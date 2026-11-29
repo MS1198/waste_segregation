@@ -2,6 +2,8 @@ import hashlib
 import html
 import json
 import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 import numpy as np
@@ -13,6 +15,8 @@ st.set_page_config(page_title="BinWise - AI Waste Sorting", page_icon="♻️", 
 
 # change this to the dataset you actually trained on
 DATASET_NAME = "Garbage Classification V2 (Kaggle)"
+
+DB_PATH = "binwise_history.db"
 
 BIN_INFO = {
     "battery": {"bin": "Hazardous", "emoji": "🔋", "color": "#C62828",
@@ -63,6 +67,54 @@ div.stButton > button, div.stDownloadButton > button {
 }
 </style>
 """, unsafe_allow_html=True)
+
+
+# ---------- database (SQLite, built into Python) ----------
+def init_db():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scanned_at TEXT NOT NULL,
+                category TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                bin TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+
+
+def add_scan(category, confidence, bin_type):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute(
+            "INSERT INTO scans (scanned_at, category, confidence, bin) VALUES (?, ?, ?, ?)",
+            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), category, round(confidence, 1), bin_type),
+        )
+        conn.commit()
+
+
+def load_history():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        return pd.read_sql_query(
+            'SELECT scanned_at AS "Time", category AS "Category", '
+            'confidence AS "Confidence (%)", bin AS "Bin" '
+            "FROM scans ORDER BY id DESC",
+            conn,
+        )
+
+
+def count_scans():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        return conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
+
+
+def clear_history():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute("DELETE FROM scans")
+        conn.commit()
+
+
+init_db()
 
 
 # ---------- animation helpers (pure CSS, no extra libraries) ----------
@@ -179,9 +231,7 @@ def overlay_heatmap(img, cam, alpha=0.45):
     return Image.fromarray(np.uint8(np.clip(out, 0, 255)))
 
 
-# session state
-if "history" not in st.session_state:
-    st.session_state.history = []
+# session state (only used to avoid saving the same photo twice on reruns)
 if "last_hash" not in st.session_state:
     st.session_state.last_hash = None
 
@@ -312,27 +362,23 @@ with tab_app:
                     else:
                         st.caption("Heatmap unavailable for this image.")
 
-                # save to history once per new image (reruns shouldn't duplicate it)
+                # save to the database once per new image (reruns shouldn't duplicate it)
                 if img_hash != st.session_state.last_hash:
                     st.session_state.last_hash = img_hash
-                    st.session_state.history.append({
-                        "Time": datetime.now().strftime("%H:%M:%S"),
-                        "Category": label.capitalize(),
-                        "Confidence (%)": round(confidence, 1),
-                        "Bin": info["bin"],
-                    })
+                    add_scan(label.capitalize(), confidence, info["bin"])
                     if info["bin"] == "Recyclable" and confidence >= 80:
                         st.balloons()
 
 # ---------------- Dashboard ----------------
 with tab_dash:
     st.markdown(heading("Your Sorting Dashboard", "dash"), unsafe_allow_html=True)
-    history = st.session_state.history
+    df = load_history()
 
-    if not history:
+    if df.empty:
         st.info("Nothing scanned yet. Classify an item in the Try App tab and your stats will appear here.")
     else:
-        df = pd.DataFrame(history)
+        st.caption("Scans are saved in a SQLite database (binwise_history.db), "
+                   "so they stay after you refresh the page.")
         recyclable_pct = (df["Bin"] == "Recyclable").mean() * 100
 
         c1, c2, c3 = st.columns(3)
@@ -348,7 +394,7 @@ with tab_dash:
             st.markdown("**Items by bin type**")
             st.bar_chart(df["Bin"].value_counts())
 
-        st.markdown("**History**")
+        st.markdown("**History (newest first)**")
         st.dataframe(df)
 
         d1c, d2c = st.columns(2)
@@ -357,7 +403,7 @@ with tab_dash:
                                file_name="binwise_history.csv", mime="text/csv")
         with d2c:
             if st.button("Clear history"):
-                st.session_state.history = []
+                clear_history()
                 st.session_state.last_hash = None
                 st.rerun()
 
@@ -376,6 +422,8 @@ with tab_about:
    those features into probabilities for each category.
 4. The category with the highest probability is shown, along with a disposal tip.
 5. **Grad-CAM** highlights the image regions that influenced the decision.
+6. Every scan (time, category, confidence, bin type) is stored in an **SQLite database**
+   and summarised on the Dashboard.
 
 **Technique:** transfer learning with a pretrained MobileNetV2 base, fine-tuning of its top
 layers, data augmentation (flip, rotation, zoom, colour jitter), dropout, and class weights
@@ -387,7 +435,7 @@ The app classifies one item per image.
 """)
 
 with st.sidebar:
-    st.metric("Items scanned this session", len(st.session_state.history))
+    st.metric("Scans stored in database", count_scans())
 
 # warm up the model last, after the whole page has drawn
 if not st.session_state.get("warmed"):

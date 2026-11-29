@@ -5,3 +5,4 @@ waste_model*.keras
 *(1)*
 __pycache__/
 *.pyc
+*.db
