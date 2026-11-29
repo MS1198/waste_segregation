@@ -2,7 +2,7 @@
 
 A web app that classifies a photo of a waste item into 10 categories and tells you which bin it goes in. Built with a fine-tuned MobileNetV2 (transfer learning) and Streamlit.
 
-**Live demo:** [add your Streamlit link here later]
+**Live demo:** [(https://wastesegregation-dizvmymjkvzugxgwreyex3.streamlit.app/)]
 
 ## Features
 - Upload an image or take a photo with the camera
