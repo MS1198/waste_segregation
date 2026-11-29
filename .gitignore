@@ -1,0 +1,7 @@
+*.zip
+dataset/
+waste_model*.keras
+*_old*
+*(1)*
+__pycache__/
+*.pyc
