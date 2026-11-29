@@ -19,6 +19,7 @@ st.set_page_config(page_title="BinWise - AI Waste Sorting", page_icon="♻️", 
 DATASET_NAME = "Garbage Classification V2 (Kaggle)"
 
 DB_PATH = "binwise_history.db"
+SAMPLE_DIR = "samples"
 
 BIN_INFO = {
     "battery": {"bin": "Hazardous", "emoji": "🔋", "color": "#EF5350",
@@ -310,11 +311,27 @@ def scan_preview_html(image, uid):
 
 # ---------- samples ----------
 def find_samples():
-    """Uses the 'samples' folder if it exists, otherwise images in the main folder."""
-    folder = "samples" if os.path.isdir("samples") else "."
-    files = [f for f in sorted(os.listdir(folder))
+    """Images inside the 'samples' folder (max 5)."""
+    if not os.path.isdir(SAMPLE_DIR):
+        return []
+    files = [f for f in sorted(os.listdir(SAMPLE_DIR))
              if f.lower().endswith((".jpg", ".jpeg", ".png"))]
-    return [os.path.join(folder, f) for f in files][:5]
+    return [os.path.join(SAMPLE_DIR, f) for f in files][:5]
+
+
+@st.cache_data(show_spinner=False)
+def make_thumb(path, mtime):
+    """Small cached thumbnail so the sample row loads instantly."""
+    img = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
+    img.thumbnail((160, 160))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    return buf.getvalue()
+
+
+def sample_label(path):
+    name = os.path.splitext(os.path.basename(path))[0]
+    return name.replace("_", " ").replace("-", " ").capitalize()
 
 
 def set_sample(path):
@@ -470,8 +487,9 @@ with tab_app:
                 cols = st.columns(len(samples))
                 for i, (col, path) in enumerate(zip(cols, samples)):
                     with col:
-                        st.image(path, width=70)
-                        st.button("Try", key=f"sample_{i}", on_click=set_sample, args=(path,))
+                        st.image(make_thumb(path, os.path.getmtime(path)), width=90)
+                        st.button(sample_label(path)[:12], key=f"sample_{i}",
+                                  on_click=set_sample, args=(path,))
 
             sample_path = st.session_state.sample_path
             raw = None
